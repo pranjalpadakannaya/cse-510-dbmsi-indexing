@@ -1,0 +1,4 @@
+method,build_seconds,build_page_writes,build_page_reads,size_pages,size_bytes
+seqscan,16.43800999998348,25109,0,25109,102846464
+inverted,7.67002679099096,2022,0,2022,8280876
+inverted-raw,17.986223249987233,6225,0,6225,25495016
