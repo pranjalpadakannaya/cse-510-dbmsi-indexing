@@ -10,6 +10,6 @@
   "pool_size": 256,
   "repeat": 50,
   "fetch_records": false,
-  "random_io_weights": [1, 4, 10],
-  "num_updates": 200
+  "num_updates": 200,
+  "io_calibration": "benchmarks/calibration.json"
 }
