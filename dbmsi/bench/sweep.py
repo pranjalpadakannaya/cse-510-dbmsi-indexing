@@ -221,11 +221,14 @@ def write_sweep_plots(param: str, runs: list[tuple[Any, dict]], out_dir: str) ->
         for ax in axes.flat:
             for h, l in zip(*ax.get_legend_handles_labels()):
                 labels.setdefault(l, h)
-        fig.legend(labels.values(), labels.keys(), loc="lower center", ncol=len(labels),
-                   frameon=False)
-        fig.tight_layout(rect=(0, 0.06, 1, 1))
+        # About two entries fit per 4.2-inch column; wrap the rest onto more rows
+        ncol = min(len(labels), 2 * cols)
+        legend_rows = -(-len(labels) // ncol)
+        fig.legend(labels.values(), labels.keys(), loc="lower center", ncol=ncol,
+                   frameon=False, fontsize=8)
+        fig.tight_layout(rect=(0, 0.075 * legend_rows / rows, 1, 1))
         p = os.path.join(out_dir, name)
-        fig.savefig(p, dpi=150)
+        fig.savefig(p, dpi=150, bbox_inches="tight")
         plt.close(fig)
         paths.append(p)
     return paths

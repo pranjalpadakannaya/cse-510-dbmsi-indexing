@@ -4,8 +4,8 @@
 - Workload: 20 queries (query seed 0)
 - Buffer pool: 256 pages. Page I/O is counted on one run per query from a cold cache; latency is the median and 95th percentile of up to 50 warm runs after 1 warm-up run(s) (at least 5, fewer than 50 once 2 s is spent)
 - Index results exclude fetching the matching records from the heap
-- I/O cost = sequential reads + k x random reads, for k in 1, 4, 10
-- Run at 2026-11-16T06:55:50+00:00 on commit e08b05d, Python 3.13.9
+- I/O cost = sequential reads + k x random reads, for k in 3.08 (measured: a random read takes 90 us and a sequential read 29 us on macOS-26.6.2-arm64-arm-64bit-Mach-O)
+- Run at 2026-11-29T04:41:46+00:00 on commit cb7e52d, Python 3.12.10
 
 ## Correctness
 
@@ -16,10 +16,10 @@ After 200 inserts, 60 results were checked again: 0 mismatches.
 
 | method | build time (s) | pages written | size (pages) | size |
 |---|---|---|---|---|
-| seqscan | 1.77 | 2,509 | 2,509 | 9.80 MB |
-| bitmap-plain | 0.13 | 551 | 549 | 1.77 MB |
-| bitmap-wah | 0.13 | 280 | 278 | 813.58 KB |
-| bitmap-roaring | 0.12 | 267 | 265 | 705.70 KB |
+| seqscan | 2.12 | 2,509 | 2,509 | 9.80 MB |
+| bitmap-plain | 0.15 | 551 | 549 | 1.77 MB |
+| bitmap-wah | 0.17 | 280 | 278 | 813.58 KB |
+| bitmap-roaring | 0.19 | 267 | 265 | 705.70 KB |
 
 ## Inserts (200 rows)
 
@@ -27,10 +27,10 @@ The seqscan row is the heap insert alone; every index pays it too.
 
 | method | ms / insert | page reads / insert | page writes / insert |
 |---|---|---|---|
-| seqscan | 0.013 | 0.005 | 0.03 |
-| bitmap-plain | 0.074 | 0.67 | 0.67 |
-| bitmap-wah | 0.287 | 0.32 | 0.32 |
-| bitmap-roaring | 1.898 | 0.25 | 0.25 |
+| seqscan | 0.020 | 0.005 | 0.03 |
+| bitmap-plain | 0.101 | 0.67 | 0.67 |
+| bitmap-wah | 0.365 | 0.32 | 0.32 |
+| bitmap-roaring | 2.496 | 0.25 | 0.25 |
 
 ## Measured versus estimated page I/O
 
@@ -51,7 +51,7 @@ Mean physical page reads per query, cold cache (median and 95th percentile warm 
 
 | target sel. | actual sel. | seqscan | bitmap-plain | bitmap-wah | bitmap-roaring |
 |---|---|---|---|---|---|
-| 0.0001 | 0.0003 | 2,509.0 (189.68 / 201.96) | 33.0 (0.70 / 0.79) | 30.0 (0.10 / 0.24) | 30.0 (0.10 / 0.10) |
-| 0.001 | 0.0010 | 2,509.0 (195.31 / 197.28) | 80.2 (0.59 / 0.93) | 77.2 (0.27 / 0.45) | 77.2 (0.26 / 0.39) |
-| 0.010 | 0.0094 | 2,509.0 (196.73 / 203.48) | 150.6 (1.06 / 1.84) | 148.6 (0.95 / 1.71) | 147.6 (0.73 / 1.26) |
-| 0.100 | 0.1060 | 2,509.0 (203.29 / 216.34) | 151.0 (5.00 / 7.54) | 151.0 (5.58 / 8.31) | 151.4 (5.49 / 7.84) |
+| 0.0001 | 0.0003 | 2,509.0 (246.99 / 258.44) | 33.0 (0.54 / 0.67) | 30.0 (0.17 / 0.21) | 30.0 (0.16 / 0.20) |
+| 0.001 | 0.0010 | 2,509.0 (244.80 / 262.71) | 80.2 (0.71 / 1.12) | 77.2 (0.37 / 0.46) | 77.2 (0.34 / 0.51) |
+| 0.010 | 0.0094 | 2,509.0 (291.68 / 330.07) | 150.6 (1.44 / 1.82) | 148.6 (1.55 / 2.39) | 147.6 (1.01 / 1.73) |
+| 0.100 | 0.1060 | 2,509.0 (297.00 / 330.58) | 151.0 (7.57 / 10.67) | 151.0 (8.72 / 12.48) | 151.4 (7.34 / 26.83) |

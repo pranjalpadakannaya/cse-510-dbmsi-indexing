@@ -34,8 +34,33 @@ A page-aware storage kernel and indexing benchmark framework built to evaluate p
 | RQ4: latch crabbing over global latch | up to 12x (2 ms) | up to 1.5x (1M files) |
 
 How `k` is measured: [Measured I/O cost](#measured-io-cost-calibration).
-All findings: [`results/README.md`](results/README.md). `results/scale/`,
-`cardinality/` and `smoke/` still report the assumed `k` values.
+All findings: [`results/README.md`](results/README.md). `results/scale/`
+and `smoke/` still report the assumed `k` values.
+
+## Final Report Work — Bitmap Index
+
+**Owner: Xinyan Li** (RQ2 rerun and verification: Matthew Jurenka)
+
+### Completed
+- [x] Uncompressed bitmap index
+- [x] WAH compression
+- [x] Roaring bitmap encoding
+- [x] Boolean operations on compressed bitmaps
+- [x] Plain vs. WAH vs. Roaring cardinality benchmark (RQ2)
+- [x] Rerun RQ2 using the finalized shared benchmark configuration
+      (`benchmarks/cardinality.json` now uses the measured `k` from
+      `benchmarks/calibration.json`; results in `results/cardinality/`)
+- [x] Verify Plain / WAH / Roaring results across cardinalities: every result
+      matches the scan, and sizes, page reads and estimates are identical to
+      the earlier assumed-`k` run
+- [x] Finalize the RQ2 graph/results (`results/cardinality/sweep_storage.png`,
+      findings in [`results/README.md`](results/README.md#rq2-bitmap-encodings-vs-cardinality-cardinality-100k-rows))
+
+### Remaining before final report
+- [ ] Check the bitmap implementation for any remaining proposal requirements
+      (known gaps: no deletes; W4 `extension AND semester` has no data)
+- [ ] Document the final RQ2 findings and bitmap tradeoffs in the report
+      (findings are in `results/README.md`; Overleaf section pending)
 
 ## Requirements
 Python 3.10+. The storage layer uses only the standard library; matplotlib
@@ -269,7 +294,10 @@ reopened = BitmapIndex(bpm, meta_page_id=index.meta_page_id)
 ### Encoding comparison at 1M rows
 One attribute with Zipf-distributed values (s = 1). Latency is the median
 time to AND a bitmap of that attribute with one from a 20-value attribute
-and count the result, from a cold cache.
+and count the result, from a cold cache. These numbers come from a
+standalone run made while the bitmap index was developed; no config in
+`benchmarks/` reproduces them. The reproducible RQ2 results are in
+[`results/README.md`](results/README.md).
 
 | Distinct values | Encoding | Bitmap size | Bitmap pages | Rarest value: page reads | Rarest value: latency |
 |---|---|---|---|---|---|
@@ -440,7 +468,7 @@ typical textbook values for spinning disks, and nothing checked them against
 the machine the benchmark ran on. They are still available:
 `--set 'random_io_weights=[1,4,10]'` (set the weights explicitly and they win
 over the calibration) and `--set 'throughput_read_latency_ms=[0,0.5,1,2]'`.
-`benchmarks/cardinality.json`, `scale.json` and `smoke.json` still use them.
+`benchmarks/scale.json` and `smoke.json` still use them.
 
 **Current approach (measured).** `python3 -m dbmsi.bench calibrate` times
 real 4 KB page reads (`dbmsi/bench/calibrate.py`):
@@ -455,7 +483,7 @@ real 4 KB page reads (`dbmsi/bench/calibrate.py`):
   time is used as the modeled read latency.
 
 The result is saved in `benchmarks/calibration.json` (with the machine and
-date), and `default.json` and `concurrency.json` point to it with
+date), and `default.json`, `concurrency.json` and `cardinality.json` point to it with
 `"io_calibration"`. On the test machine (Apple silicon Mac, SSD):
 
 | | mean | median |
@@ -522,7 +550,7 @@ A config is a JSON object; any field can also be set with `--set key=value`
 | `repeat`, `warmup` | 50, 1 | timed and untimed warm runs per query, after the cold run |
 | `min_repeat`, `max_repeat_seconds` | 5, 2.0 | stop the timed runs early once this time is spent, but never before `min_repeat` runs |
 | `fetch_records` | false | also read each matching record from the heap |
-| `io_calibration` | none | calibration file from `calibrate`; sets `random_io_weights` and `throughput_read_latency_ms` from the measurement unless the config sets them itself. `default.json` and `concurrency.json` use `benchmarks/calibration.json` |
+| `io_calibration` | none | calibration file from `calibrate`; sets `random_io_weights` and `throughput_read_latency_ms` from the measurement unless the config sets them itself. `default.json`, `concurrency.json` and `cardinality.json` use `benchmarks/calibration.json` |
 | `random_io_weights` | [1, 4, 10] | the `k` values of the I/O cost (the old assumed values; replaced by the measured `k` when `io_calibration` is set) |
 | `num_updates`, `verify_after_updates` | 100, true | insert phase |
 | `throughput_threads` | [] | thread counts for the concurrent B+ tree run; empty skips it |

@@ -6,14 +6,15 @@ in every run, before and after inserts.** Page I/O is counted by the storage
 layer on a cold 256-page (1 MB) buffer pool; I/O cost is
 `sequential reads + k × random reads`.
 
-**`k` is measured, not assumed.** `default/`, `1m/` and `concurrency/` use
-the `k` measured on the test machine by `python3 -m dbmsi.bench calibrate`
+**`k` is measured, not assumed.** `default/`, `1m/`, `concurrency/` and
+`cardinality/` use the `k` measured on the test machine by
+`python3 -m dbmsi.bench calibrate`
 (`benchmarks/calibration.json`): a random 4 KB read takes 90 µs and a
 sequential one 29 µs, so **k = 3.08**. The concurrency runs use the measured
 90 µs as the modeled read latency. The earlier results assumed k = 1, 4, 10
 and read latencies of 0.1–2 ms; see "Measured I/O cost" in the main README.
-`scale/`, `cardinality/` and `smoke/` were not re-run and still report the
-assumed k = 1, 4, 10 (their page read counts do not depend on `k`).
+`scale/` and `smoke/` were not re-run and still report the assumed
+k = 1, 4, 10 (their page read counts do not depend on `k`).
 
 | folder | what it is | config |
 |---|---|---|
@@ -26,9 +27,10 @@ assumed k = 1, 4, 10 (their page read counts do not depend on `k`).
 
 Each run folder has `report.md` (all tables), CSVs, `results.json` (config,
 environment, git commit) and figures. Runs used Python 3.15.2 on an Apple
-silicon Mac (`scale/`, `cardinality/` and `smoke/`: Python 3.13.9, commit
-`e08b05d`). Page I/O is deterministic for a given config; latencies vary
-between machines and runs.
+silicon Mac (`scale/` and `smoke/`: Python 3.13.9, commit `e08b05d`).
+`cardinality/` was re-run on Windows 11 with Python 3.12.10, using the k
+measured on the Mac. Page I/O is deterministic for a given config; latencies
+vary between machines and runs.
 
 ## Correctness and the cost model (success criteria)
 
@@ -73,19 +75,36 @@ At 1M rows the scan always reads 25,109 heap pages. A B+ tree range query on
 
 ## RQ2: bitmap encodings vs. cardinality (`cardinality/`, 100K rows)
 
-| distinct uids | 10 | 100 | 1,000 | 5,000 |
-|---|---|---|---|---|
-| uncompressed | 0.71 MB | 1.77 MB | 11.53 MB | 24.50 MB |
-| WAH | 0.70 MB | 0.81 MB | 0.85 MB | 0.87 MB |
-| Roaring | 0.68 MB | 0.71 MB | 0.73 MB | 0.74 MB |
+`point:uid` queries at four target selectivities, with the uid generator set
+to 10, 100, 1,000 and 5,000 users. Uids are Zipf-distributed (skew 1.5), so
+not every user occurs in 100,000 rows: the indexes see **10, 100, 919 and
+2,006** distinct values. Index size includes the 147-page RID directory
+shared by every encoding (`sweep_storage.png`).
 
-- Uncompressed size grows linearly with cardinality (one full-length bitmap
-  per value); **WAH and Roaring stay almost flat** (28× and 33× smaller at
-  5,000 values). Roaring is the smallest at every cardinality.
+| users (distinct uids) | 10 (10) | 100 (100) | 1,000 (919) | 5,000 (2,006) |
+|---|---|---|---|---|
+| uncompressed | 710 KB | 1.77 MB | 11.53 MB | 24.50 MB |
+| WAH | 698 KB | 814 KB | 854 KB | 871 KB |
+| Roaring | 679 KB | 706 KB | 725 KB | 741 KB |
+| heap (for scale) | 9.80 MB | 9.80 MB | 9.80 MB | 9.80 MB |
+
+- Uncompressed size grows linearly with cardinality (one 12,504-byte bitmap
+  per value) and passes the size of the heap itself between 100 and 919
+  values. **WAH and Roaring stay almost flat** (29× and 34× smaller than
+  uncompressed at 2,006 values): every row sets exactly one bit, so more
+  values only make each bitmap sparser. Roaring is the smallest at every
+  cardinality (about 2 bytes per set bit in its array containers, against
+  about 8 for an isolated bit in WAH).
 - Page reads per query are nearly identical across encodings (they are
-  dominated by RID-directory pages); at 0.01% selectivity and 1,000+
-  distinct values, WAH and Roaring read about 20% fewer pages than
-  uncompressed.
+  dominated by RID-directory pages, at most about 151 against 2,509 for the
+  scan); at 0.01% selectivity and 919+ distinct values, WAH and Roaring read
+  about 22% fewer pages than uncompressed (10.4 vs 13.4, 11.4 vs 14.4).
+- Every result matches the scan at every cardinality (80 of 80 rows; 60
+  re-checked after 200 inserts, 0 mismatches). Sizes, page reads and
+  estimates are identical to the earlier assumed-k run; only the I/O cost
+  (now k = 3.08) and the latencies changed. Latencies mostly measure Python
+  decoding and their ordering differs between machines, so the encodings are
+  compared on size and page reads.
 - At 1M rows (`1m/`) on `extension`/`category`: uncompressed 10.4 MB, WAH
   9.6 MB, Roaring 8.3 MB.
 - Inserts: Roaring touches the fewest pages per insert at 1M (24 vs 37
