@@ -20,9 +20,9 @@ k = 1, 4, 10 (their page read counts do not depend on `k`).
 |---|---|---|
 | `1m/` | every method and query type, 1,000,000 files | `benchmarks/default.json --set num_files=1000000 --set name=1m` |
 | `default/` | the same at 100,000 files | `benchmarks/default.json` |
-| `rq1-crossover/` | RQ1: scan vs. B+ tree on `range:mtime` and `range:size`, 1M files, 11 selectivities from 0.01% to 50% | see [RQ1](#rq1-when-does-an-index-beat-the-scan-rq1-crossover-1m-scale) |
-| `rq1-crossover-fine/` | the same at 1.25%, 1.5% and 1.75%, around the crossover | see [RQ1](#rq1-when-does-an-index-beat-the-scan-rq1-crossover-1m-scale) |
-| `bm25-1m/` | W6: inverted indexes with BM25 ranking, `term`/`and`/`or`, 1M files | `benchmarks/default.json --set num_files=1000000 --set name=bm25-1m --set 'specs=["term","and","or"]' --set 'methods=["seqscan","inverted","inverted-raw"]'` |
+| `rq1-crossover/` | RQ1: scan vs. B+ tree on `range:mtime` and `range:size`, 1M files, 11 selectivities from 0.01% to 50% | `benchmarks/rq1-crossover.json` |
+| `rq1-crossover-fine/` | the same at 1.25%, 1.5% and 1.75%, around the crossover | `benchmarks/rq1-crossover-fine.json` |
+| `bm25-1m/` | W6: inverted indexes with BM25 ranking, `term`/`and`/`or`, 1M files | `benchmarks/bm25-1m.json` |
 | `scale/` | 10K → 100K → 1M files (`sweep.md`) | `sweep benchmarks/scale.json --param num_files` |
 | `cardinality/` | bitmap encodings vs. number of distinct uids (`sweep.md`) | `sweep benchmarks/cardinality.json --param generator.num_users` |
 | `concurrency/` | B+ tree latching, 1M files, 0 and 0.09 ms (measured) read latency, 1 to 32 threads | `benchmarks/concurrency.json` |
@@ -84,15 +84,14 @@ queries per selectivity; `range:size` crosses over in the same interval):
   and 0.4% (k = 10). A random read on this SSD costs about 3× a sequential
   one, less than the assumed 4 to 10×, so the index pays off up to a somewhat
   higher selectivity; on a spinning disk (larger k) it would be lower.
-- Reproduce (`rq1-crossover-fine/`: `name` and `selectivities=[0.0125,0.015,0.0175]`):
+- Reproduce with `scripts/run_all_experiments.sh rq1`, or:
   ```sh
-  python3 -m dbmsi.bench run benchmarks/default.json -o results/rq1-crossover \
-      --set num_files=1000000 --set name=rq1-crossover \
-      --set 'specs=["range:mtime","range:size"]' --set 'methods=["seqscan","btree"]' \
-      --set 'selectivities=[0.0001,0.001,0.01,0.02,0.03,0.04,0.05,0.06,0.08,0.1,0.5]' \
-      --set repeat=1 --set warmup=0 --set min_repeat=1 --set num_updates=0 \
-      --set 'throughput_threads=[]'
+  python3 -m dbmsi.bench run benchmarks/rq1-crossover.json
+  python3 -m dbmsi.bench run benchmarks/rq1-crossover-fine.json
   ```
+  The two configs are `default.json` at 1M files with only the scan and the
+  B+ tree, `range:mtime`/`range:size` queries, one timed run per query and no
+  inserts or throughput runs.
   All 280 results match the scan. These runs time one warm run per query,
   so use `1m/` for latencies.
 - Point lookups are cheap: a `size` point query reads about 90 pages at 1M
