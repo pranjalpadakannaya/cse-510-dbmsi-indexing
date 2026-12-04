@@ -8,6 +8,32 @@ B+ tree, compressed bitmap indexes and an inverted index on file system
 metadata. Each structure is measured on physical page I/O, latency, storage
 size and, for the B+ tree, concurrent throughput.
 
+## Reproducing the technical report
+
+All datasets used for the reported experiments are generated synthetically by
+the workload generator in `dbmsi.workload`; the benchmark configurations fix
+the random seeds for reproducibility. The commands below regenerate the main
+experiments from the technical report. Existing canonical outputs and detailed
+findings are documented in [`results/README.md`](results/README.md).
+
+| Experiment | Dataset / parameters | Command | Output |
+|---|---|---|---|
+| RQ1: B+ tree vs. scan | 1M synthetic files; coarse selectivity sweep | See the exact RQ1 command in [`results/README.md`](results/README.md#rq1-when-does-an-index-beat-the-scan-rq1-crossover-1m-scale) | `results/rq1-crossover/` |
+| RQ1 crossover refinement | 1M files; 1.25%, 1.5%, 1.75% selectivity | Same RQ1 command with `name=rq1-crossover-fine` and `selectivities=[0.0125,0.015,0.0175]` | `results/rq1-crossover-fine/` |
+| RQ2: bitmap cardinality | 100K files; 10, 100, 1,000, 5,000 generated users | `python3 -m dbmsi.bench sweep benchmarks/cardinality.json --param generator.num_users --values 10 100 1000 5000 --jobs 4 -o results/cardinality` | `results/cardinality/` |
+| RQ3: posting compression | 1M synthetic files; compressed vs. raw inverted postings | `python3 -m dbmsi.bench run benchmarks/default.json --set num_files=1000000 --set name=1m` | `results/1m/` |
+| W6: BM25 ranking | 1M files; term, AND and OR queries | `python3 -m dbmsi.bench run benchmarks/bm25-1m.json` | `results/bm25-1m/` |
+| RQ4: B+ tree concurrency | 1M files; global vs. crabbing latches; measured 0.09 ms read latency | `python3 -m dbmsi.bench run benchmarks/concurrency.json` | `results/concurrency/` |
+
+The reported measured I/O model uses `benchmarks/calibration.json`, measured on
+an Apple silicon Mac SSD: mean sequential 4 KB read = 29 us, mean random read =
+90 us, giving `k = 3.08`. Run `python3 -m dbmsi.bench calibrate` to recalibrate
+for another machine. Latency values can vary by machine; deterministic page-I/O
+counts and correctness checks are the primary reproducibility criteria.
+
+For a fast end-to-end verification before the full-scale runs, see
+[Quick integrated verification](#quick-integrated-verification).
+
 ## Final report work: storage and B+ tree
 
 Owner: Pranjal Padakannaya
@@ -62,12 +88,6 @@ Owner: Xinyan Li (RQ2 rerun and verification: Matthew Jurenka)
       the earlier assumed-`k` run
 - [x] Finalize the RQ2 graph/results (`results/cardinality/sweep_storage.png`,
       findings in [`results/README.md`](results/README.md#rq2-bitmap-encodings-vs-cardinality-cardinality-100k-rows))
-
-### Remaining before final report
-- [ ] Check the bitmap implementation for any remaining proposal requirements
-      (known gaps: no deletes; W4 `extension AND semester` has no data)
-- [ ] Document the final RQ2 findings and bitmap tradeoffs in the report
-      (findings are in `results/README.md`; Overleaf section pending)
 
 ## Requirements
 Python 3.10+. The storage layer uses only the standard library; matplotlib
@@ -137,7 +157,7 @@ page I/O is counted the same way for every index structure.
   and delete by RID and full sequential scans.
 - I/O accounting: shared counters for page reads and writes (sequential
   and random), buffer hits, misses and evictions, per-query measurement, and
-  the `sequential + k Ãƒâ€” random` I/O cost model.
+  the `sequential + k * random` I/O cost model.
 
 ### Example
 ```python
@@ -445,7 +465,7 @@ one class.
 - Queries: each query runs once from a cold cache for its page I/O:
   physical page reads (sequential and random, split into index reads and
   heap fetch reads), buffer requests and hits, and the
-  `sequential + k Ãƒâ€” random` I/O cost for every `k` in `random_io_weights`
+  `sequential + k * random` I/O cost for every `k` in `random_io_weights`
   (by default the `k` measured on this machine, see
   [Measured I/O cost](#measured-io-cost-calibration)).
   Then, with the pool kept warm, `warmup` untimed runs and up to `repeat`
@@ -487,7 +507,7 @@ one class.
 
 ### Measured I/O cost (calibration)
 
-The I/O cost of a query is `sequential reads + k Ãƒâ€” random reads`, where `k`
+The I/O cost of a query is `sequential reads + k * random reads`, where `k`
 says how much slower a random page read is than a sequential one.
 
 Old approach (assumed): the first benchmark runs did not measure `k`.
@@ -508,7 +528,7 @@ real 4 KB page reads (`dbmsi/bench/calibrate.py`):
 - sequential: 20,000 reads of consecutive pages, which is what
   `DiskManager` counts as a sequential read;
 - **random:** 20,000 reads of uniformly random pages;
-- `k` = mean random read time Ã· mean sequential read time (floored at 1,
+- `k` = mean random read time / mean sequential read time (floored at 1,
   since a random read cannot really be cheaper), and the mean random read
   time is used as the modeled read latency.
 
@@ -518,8 +538,8 @@ date), and `default.json`, `concurrency.json` and `cardinality.json` point to it
 
 | | mean | median |
 |---|---|---|
-| sequential read | 29 Âµs | 24 Âµs |
-| random read | 90 Âµs | 84 Âµs |
+| sequential read | 29 us | 24 us |
+| random read | 90 us | 84 us |
 | **k** | **3.08** | |
 
 Two runs gave k = 3.08 and 3.16. Caveats:
@@ -527,7 +547,7 @@ Two runs gave k = 3.08 and 3.16. Caveats:
   the machine used for the benchmark, and commit the file with the results.
   An SSD gives a small `k`; a spinning disk would give a much larger one.
 - The page cache must be bypassed. In an early version of the script the
-  freshly written file was still cached, sequential reads came back at 0.6 Ã‚Âµs
+  freshly written file was still cached, sequential reads came back at 0.6 us
   and `k` was 78, which was a measurement error.
 - Only page reads are measured. The benchmark still counts reads of the
   in-memory page store, so latency columns are Python time, not disk time;
