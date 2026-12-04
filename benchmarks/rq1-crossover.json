@@ -1,0 +1,43 @@
+{
+  "name": "rq1-crossover",
+  "num_files": 1000000,
+  "seed": 0,
+  "query_seed": 0,
+  "specs": [
+    "range:mtime",
+    "range:size"
+  ],
+  "selectivities": [
+    0.0001,
+    0.001,
+    0.01,
+    0.02,
+    0.03,
+    0.04,
+    0.05,
+    0.06,
+    0.08,
+    0.1,
+    0.5
+  ],
+  "per_level": 5,
+  "methods": [
+    "seqscan",
+    "btree"
+  ],
+  "pool_size": 256,
+  "repeat": 1,
+  "warmup": 0,
+  "min_repeat": 1,
+  "max_repeat_seconds": 2.0,
+  "fetch_records": true,
+  "num_updates": 0,
+  "verify_after_updates": true,
+  "throughput_threads": [],
+  "throughput_ops": 20000,
+  "throughput_latching": [
+    "global",
+    "crabbing"
+  ],
+  "io_calibration": "benchmarks/calibration.json"
+}
