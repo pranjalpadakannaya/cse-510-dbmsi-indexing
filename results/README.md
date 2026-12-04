@@ -1,19 +1,18 @@
 # Benchmark results and findings
 
-Measured results for the four research questions. Every run in this folder
-checks every index result against the sequential scan: **all results match,
-in every run, before and after inserts.** Page I/O is counted by the storage
+This folder has the measured results for the four research questions. Every
+run checks every index result against the sequential scan, and all results
+match in every run, before and after inserts. Page I/O is counted by the storage
 layer on a cold 256-page (1 MB) buffer pool; I/O cost is
 `sequential reads + k × random reads`.
 
-**`k` is measured, not assumed.** `default/`, `1m/`, `concurrency/`,
-`cardinality/`, `bm25-1m/` and the two `rq1-crossover` runs use the `k`
-measured on the test machine by
-`python3 -m dbmsi.bench calibrate`
-(`benchmarks/calibration.json`): a random 4 KB read takes 90 µs and a
-sequential one 29 µs, so **k = 3.08**. The concurrency runs use the measured
+Runs in `default/`, `1m/`, `concurrency/`, `cardinality/`, `bm25-1m/` and
+the two `rq1-crossover` folders use the `k` that
+`python3 -m dbmsi.bench calibrate` measured on the test machine
+(`benchmarks/calibration.json`). A random 4 KB read takes 90 µs and a
+sequential one 29 µs, so k = 3.08. The concurrency runs use the measured
 90 µs as the modeled read latency. The earlier results assumed k = 1, 4, 10
-and read latencies of 0.1–2 ms; see "Measured I/O cost" in the main README.
+and read latencies of 0.1 to 2 ms; see "Measured I/O cost" in the main README.
 `scale/` and `smoke/` were not re-run and still report the assumed
 k = 1, 4, 10 (their page read counts do not depend on `k`).
 
@@ -26,7 +25,7 @@ k = 1, 4, 10 (their page read counts do not depend on `k`).
 | `bm25-1m/` | W6: inverted indexes with BM25 ranking, `term`/`and`/`or`, 1M files | `benchmarks/default.json --set num_files=1000000 --set name=bm25-1m --set 'specs=["term","and","or"]' --set 'methods=["seqscan","inverted","inverted-raw"]'` |
 | `scale/` | 10K → 100K → 1M files (`sweep.md`) | `sweep benchmarks/scale.json --param num_files` |
 | `cardinality/` | bitmap encodings vs. number of distinct uids (`sweep.md`) | `sweep benchmarks/cardinality.json --param generator.num_users` |
-| `concurrency/` | B+ tree latching, 1M files, 0 and 0.09 ms (measured) read latency, 1–32 threads | `benchmarks/concurrency.json` |
+| `concurrency/` | B+ tree latching, 1M files, 0 and 0.09 ms (measured) read latency, 1 to 32 threads | `benchmarks/concurrency.json` |
 | `smoke/` | 3,000-file sanity run | `benchmarks/smoke.json` |
 
 Each run folder has `report.md` (all tables), CSVs, `results.json` (config,
@@ -48,9 +47,9 @@ inverted-index latencies do not include ranking; `bm25-1m/` does.
 - `1m/`: 625 of 625 query results match the scan; after 200 inserts, 425
   results re-checked, 0 mismatches. Same in `default/`, `scale/`,
   `cardinality/`.
-- **Analytical page-read estimates:** at 1M rows the total is 10,735,311
+- Analytical page-read estimates: at 1M rows the total is 10,735,311
   measured vs 10,733,545 estimated (+0.0%). Every method/spec total is within
-  0.2%, and **100% of single queries are within 5%** of their estimate. In
+  0.2%, and 100% of single queries are within 5% of their estimate. In
   the scale sweep every method is within 1.1% at every size
   (`scale/sweep.md`, `1m/estimates.png`).
 
@@ -71,19 +70,19 @@ queries per selectivity; `range:size` crosses over in the same interval):
 | 10% | 25,078 | 376 | 25,860 | 1.03 |
 | 50% | 26,824 | 4 | 26,833 | 1.07 |
 
-- **Crossover:** with the measured k = 3.08 the index stops beating the
-  scan at about **1.6%** selectivity (between 1.5% and 1.75%; the second
+- Crossover: with the measured k = 3.08 the index stops beating the
+  scan at about 1.6% selectivity (between 1.5% and 1.75%; the second
   calibration, k = 3.16, puts it in the same interval). By raw page reads,
   ignoring `k`, the index reads fewer pages up to about 10%.
-- An earlier version of this file said "just under 10%", interpolated
-  between the 1% and 10% points of `1m/`. The cost does not grow linearly:
-  random reads peak around 1.75–2%, and beyond that matching records share heap
+- This file used to say "just under 10%", interpolated between the 1% and
+  10% points of `1m/`. The cost does not grow linearly:
+  random reads peak around 1.75 to 2%, and beyond that matching records share heap
   pages, so reads become sequential and the cost falls back towards the
   scan's. Between 1.75% and 50% the index never wins, peaking at 1.14× the
   scan's cost at 3%.
 - With the earlier assumed weights the crossover was at about 1% (k = 4)
   and 0.4% (k = 10). A random read on this SSD costs about 3× a sequential
-  one, less than the assumed 4–10×, so the index pays off up to a somewhat
+  one, less than the assumed 4 to 10×, so the index pays off up to a somewhat
   higher selectivity; on a spinning disk (larger k) it would be lower.
 - Reproduce (`rq1-crossover-fine/`: `name` and `selectivities=[0.0125,0.015,0.0175]`):
   ```sh
@@ -97,8 +96,8 @@ queries per selectivity; `range:size` crosses over in the same interval):
   All 280 results match the scan. These runs time one warm run per query,
   so use `1m/` for latencies.
 - Point lookups are cheap: a `size` point query reads about 90 pages at 1M
-  rows, vs 12 at 100K and 3 at 10K (`scale/sweep.md`): the cost grows with
-  the matches, not the table.
+  rows, vs 12 at 100K and 3 at 10K (`scale/sweep.md`), so the cost grows
+  with the number of matches.
 - Bitmaps on `extension`/`category` read ~15% more pages than the B+ tree at
   1% selectivity (bitmap pages plus the RID directory), and both pass the
   scan's raw page count at ~10% selectivity.
@@ -110,8 +109,8 @@ queries per selectivity; `range:size` crosses over in the same interval):
 
 `point:uid` queries at four target selectivities, with the uid generator set
 to 10, 100, 1,000 and 5,000 users. Uids are Zipf-distributed (skew 1.5), so
-not every user occurs in 100,000 rows: the indexes see **10, 100, 919 and
-2,006** distinct values. Index size includes the 147-page RID directory
+not every user occurs in 100,000 rows: the indexes see 10, 100, 919 and
+2,006 distinct values. Index size includes the 147-page RID directory
 shared by every encoding (`sweep_storage.png`).
 
 | users (distinct uids) | 10 (10) | 100 (100) | 1,000 (919) | 5,000 (2,006) |
@@ -123,7 +122,7 @@ shared by every encoding (`sweep_storage.png`).
 
 - Uncompressed size grows linearly with cardinality (one 12,504-byte bitmap
   per value) and passes the size of the heap itself between 100 and 919
-  values. **WAH and Roaring stay almost flat** (29× and 34× smaller than
+  values. WAH and Roaring stay almost flat (29× and 34× smaller than
   uncompressed at 2,006 values): every row sets exactly one bit, so more
   values only make each bitmap sparser. Roaring is the smallest at every
   cardinality (about 2 bytes per set bit in its array containers, against
@@ -147,13 +146,13 @@ shared by every encoding (`sweep_storage.png`).
 
 | at 1M rows | delta + variable-byte | uncompressed |
 |---|---|---|
-| postings size | 7.90 MB | 24.31 MB (**−67%**) |
+| postings size | 7.90 MB | 24.31 MB (−67%) |
 | index pages read, `term` at 1% / 10% | 7.4 / 37.4 | 20.6 / 193.8 |
 | index pages read, `and` at 1% | 85 | 480 |
 | decode time, `term` at 10% | 44 ms | 37 ms (+18%) |
 
-- Compression saves two thirds of the storage and reads **3–6× fewer index
-  pages**, for about 20% more decode CPU.
+- Compression saves two thirds of the storage and reads 3 to 6× fewer index
+  pages, for about 20% more decode CPU.
 - Once matching records are fetched, heap reads dominate (e.g. 8,240 total
   reads at 1% for both), so the end-to-end difference is small; compression
   matters most for index-only (count / AND) queries.
@@ -162,24 +161,27 @@ shared by every encoding (`sweep_storage.png`).
 ### W6: BM25 ranking (`bm25-1m/`)
 
 Both inverted methods rank each query's matches with BM25 and keep the top
-10. 225 of 225 results match the scan (150 re-checked after 200 inserts, 0
-mismatches). Ranking reads no pages, so page reads and the compression
-results above are unchanged; it adds CPU time that grows with the number of
-matches, from under 1 ms per query at 0.01% to 0.5–0.8 s at 50% (`term`,
-`or`), about 40–50% of `term` and `or` query time at 10% and above (about
-20% for `and`, whose query time is mostly reading and intersecting postings). Ranking time is the
-same for compressed and uncompressed postings. In this run the first 13
-queries (`term` at 0.01–1%) ran up to 4× slower per match than the rest
-(queries 10 and 14 both have 11,298 matches and took 9.6 vs 2.2 µs per
-match to rank), so treat the `term` latencies at 1% and below as rough;
-from 10% on, ranking costs a steady 2.2–3.3 µs per match.
+10. All 225 results match the scan, and 150 re-checked after 200 inserts
+show 0 mismatches.
+
+Ranking reads no pages, so page reads and the compression results above
+do not change. It costs CPU time in proportion to the number of matches:
+under 1 ms per query at 0.01%, and 0.5 to 0.8 s at 50% for `term` and `or`.
+At 10% and above that is 40 to 50% of `term` and `or` query time, and about
+20% for `and`, which spends most of its time reading and intersecting
+postings. Compressed and uncompressed postings take the same time to rank.
+
+The first 13 queries of this run (`term` at 0.01 to 1%) ranked up to 4×
+slower per match than the rest: queries 10 and 14 both have 11,298 matches
+and took 9.6 and 2.2 µs per match. Treat the `term` latencies at 1% and
+below as rough. From 10% on, ranking costs a steady 2.2 to 3.3 µs per match.
 
 ## RQ4: B+ tree concurrency, global latch vs. latch crabbing (`concurrency/`)
 
 20,000 operations (20% inserts) on a 1M-entry `size` tree, cold 256-page
-pool, 1–32 threads. The modeled read latency is the **measured** random read
-time, 0.09 ms, next to 0 ms (pages in memory). **0 lost inserts in every
-configuration.**
+pool, 1 to 32 threads. The modeled read latency is the measured random read
+time, 0.09 ms, compared with 0 ms (pages in memory). No inserts were lost in
+any configuration.
 
 | read latency | threads | global latch (ops/s) | latch crabbing (ops/s) | crabbing / global |
 |---|---|---|---|---|
@@ -187,34 +189,34 @@ configuration.**
 | 0 ms | 32 | 3,260 | 3,783 | 1.16× |
 | 0.09 ms | 1 | 2,643 | 2,523 | 0.95× |
 | 0.09 ms | 2 | 2,614 | 3,473 | 1.33× |
-| 0.09 ms | 8 | 2,379 | 3,556 | **1.49×** |
+| 0.09 ms | 8 | 2,379 | 3,556 | 1.49× |
 | 0.09 ms | 32 | 2,274 | 3,157 | 1.39× |
 
 ![throughput](concurrency/throughput.png)
 
-- **Global latch: adding threads never helps.** Throughput is flat or drops
+- With the global latch, adding threads never helps. Throughput is flat or drops
   slightly with more threads, because a thread waiting on a page read holds
   the whole tree.
-- **Latch crabbing helps once reads cost something**, but much less than
-  the earlier assumed latencies suggested. At the measured 0.09 ms it is
-  1.3–1.5× faster than the global latch from 2 threads up, peaking at 1.49×
-  with 8 threads. The earlier runs assumed 0.5–2 ms per read (a slower
-  disk) and reported up to 12× at 2 ms; **the speedup grows with read
-  latency**, and a real SSD read is short.
-- **It stops at the CPU ceiling:** about 3,500–3,700 ops/s. Python's GIL
+- Latch crabbing helps once reads cost something, though much less than the
+  earlier assumed latencies suggested. At the measured 0.09 ms it is
+  1.3 to 1.5× faster than the global latch from 2 threads up, peaking at 1.49×
+  with 8 threads. The earlier runs assumed 0.5 to 2 ms per read (a slower
+  disk) and reported up to 12× at 2 ms; the speedup grows with read
+  latency, and a real SSD read is short.
+- Crabbing stops at a CPU ceiling of about 3,500 to 3,700 ops/s. Python's GIL
   runs one thread's CPU work at a time, so once reads overlap, CPU is the
   limit; throughput peaks at 4 threads and then slowly falls. With no read
   latency (pages in memory) the two schemes are within 5% up to 8 threads,
-  and crabbing is about 15% ahead at 16–32 threads.
-- **Tradeoffs:** crabbing takes a latch on every node of the path, so with
+  and crabbing is about 15% ahead at 16 to 32 threads.
+- Tradeoffs: crabbing takes a latch on every node of the path, so with
   one thread it is about 5% slower than the global latch, and it is more
   complex (optimistic and pessimistic insert paths, latch ordering). It pays
   off only when several threads can overlap waits on page reads; for a
   single thread, or a tree that is fully in memory, the global latch is
   about as fast and much simpler.
-- The same pattern holds in `default/` (100K rows: 1.9× at 0.09 ms, 4–16
-  threads) and `1m/` (1.5–1.6×).
-- *Read latency is modeled*: `DiskManager(read_latency=...)` waits that long
+- The same pattern holds in `default/` (100K rows: 1.9× at 0.09 ms, 4 to 16
+  threads) and `1m/` (1.5 to 1.6×).
+- The read latency is modeled: `DiskManager(read_latency=...)` waits that long
   per physical read, outside every lock, as a disk would. Page I/O counts
   are unchanged by it.
 - Throughput runs are timing-based. They were repeated on an otherwise idle
@@ -223,11 +225,11 @@ configuration.**
 
 ## Not covered
 
-- **W4** (`extension AND semester`): the data has no `semester`/`course`
+- W4 (`extension AND semester`): the data has no `semester`/`course`
   fields.
-- **Delta + Gamma** posting coding: not implemented. (W6, BM25 ranking, is
+- Delta + Gamma posting coding: not implemented. (W6, BM25 ranking, is
   now covered; see RQ3.)
-- **10M rows** (issue #11): results stop at 1M. The whole dataset is held in
+- 10M rows (issue #11): results stop at 1M. The whole dataset is held in
   Python objects, which would not fit in memory on the 16 GB test machine.
 - Latency numbers measure this Python implementation on in-memory pages;
   conclusions are drawn from page I/O, and for RQ4 from relative throughput.
