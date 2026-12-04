@@ -222,3 +222,7 @@ __marimo__/
 # macOS
 .DS_Store
 
+
+# Local outputs of the artifact scripts
+results/artifact-smoke/
+dbmsi-artifact.zip
