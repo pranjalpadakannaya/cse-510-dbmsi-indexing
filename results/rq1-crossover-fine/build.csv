@@ -1,0 +1,3 @@
+method,build_seconds,build_page_writes,build_page_reads,size_pages,size_bytes
+seqscan,23.88764174998505,25109,0,25109,102846464
+btree,6.907707957958337,6888,2,6886,28205056
