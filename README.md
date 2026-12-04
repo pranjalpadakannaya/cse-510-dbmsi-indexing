@@ -1,13 +1,16 @@
 # cse-510-dbmsi-indexing
-A repository for CSE 510's Course Project
+Course project for CSE 510.
 
-## Benchmarking Index Structures for File Metadata Search
+## Benchmarking index structures for file metadata search
 
-A page-aware storage kernel and indexing benchmark framework built to evaluate physical I/O costs, latency, storage overhead, and concurrency across B+ Tree, Compressed Bitmap, and Inverted Index structures on file system metadata.
+We built a page-based storage kernel and a benchmark harness to compare a
+B+ tree, compressed bitmap indexes and an inverted index on file system
+metadata. Each structure is measured on physical page I/O, latency, storage
+size and, for the B+ tree, concurrent throughput.
 
-## Final Report Work — Storage & B+ Tree
+## Final report work: storage and B+ tree
 
-**Owner: Pranjal Padakannaya**
+Owner: Pranjal Padakannaya
 
 ### Completed
 - [x] 4 KB page storage, LRU buffer pool, and heap file
@@ -19,27 +22,31 @@ A page-aware storage kernel and indexing benchmark framework built to evaluate p
 - [x] RQ1 rerun with the measured I/O cost (`results/default/`, `results/1m/`)
 - [x] Assumed 1x/4x/10x RQ1 comparison replaced with measured results
 - [x] B+ tree/RQ4 results verified and tradeoffs documented
-
-### Remaining before final report
-- [ ] Final RQ1 graph for the report: the tables are updated, but there is no
-      figure of modeled I/O cost against selectivity yet (`page_reads.png`
-      shows raw page reads, which do not depend on `k`)
+- [x] RQ1 crossover measured at 1M files with 14 selectivities from 0.01% to
+      50% (`results/rq1-crossover/`, `results/rq1-crossover-fine/`); the
+      RQ1 figure (modeled I/O cost against selectivity) is drawn in the
+      report from these runs
 
 ### What changed with the measured I/O cost
 | | before (assumed) | now (measured on an Apple silicon Mac, SSD) |
 |---|---|---|
 | random / sequential read cost `k` | 1, 4, 10 | 3.08 |
 | modeled read latency (concurrency) | 0.1 to 2 ms | 0.09 ms |
-| RQ1: index stops beating the scan (1M files) | about 1% (k = 4), 0.4% (k = 10) | just under 10% |
+| RQ1: index stops beating the scan (1M files) | about 1% (k = 4), 0.4% (k = 10) | about 1.6% |
 | RQ4: latch crabbing over global latch | up to 12x (2 ms) | up to 1.5x (1M files) |
+
+This table used to give the measured RQ1 crossover as "just under 10%",
+interpolated between the 1% and 10% points of `1m/`. The crossover runs put
+it at about 1.6%. Around 10% is where the index's raw page reads pass the
+scan's, before random reads are weighted by `k`.
 
 How `k` is measured: [Measured I/O cost](#measured-io-cost-calibration).
 All findings: [`results/README.md`](results/README.md). `results/scale/`
 and `smoke/` still report the assumed `k` values.
 
-## Final Report Work — Bitmap Index
+## Final report work: bitmap index
 
-**Owner: Xinyan Li** (RQ2 rerun and verification: Matthew Jurenka)
+Owner: Xinyan Li (RQ2 rerun and verification: Matthew Jurenka)
 
 ### Completed
 - [x] Uncompressed bitmap index
@@ -82,32 +89,30 @@ python3 -m unittest discover -s tests -t .
 ```
 
 ## Storage layer and LRU buffer pool (`dbmsi.storage`)
-The storage kernel that every table and index is built on. All data lives in
+Every table and index is built on this storage kernel. All data lives in
 fixed 4 KB pages, and every page access goes through an LRU buffer pool, so
 page I/O is counted the same way for every index structure.
-
-**Features**
-- **Disk manager:** reads and writes 4 KB pages to a database file (or to
+- Disk manager: reads and writes 4 KB pages to a database file (or to
   memory for tests), allocates and frees page ids, and labels each read as
   sequential or random.
-- **LRU buffer pool:** a fixed number of frames with pin/unpin, eviction of
+- LRU buffer pool: a fixed number of frames with pin/unpin, eviction of
   the least recently used unpinned page, write-back of dirty pages, a
   cold-cache reset for benchmarks, and thread-safe access. A missing page is
   read from disk without holding the pool lock, so reads of different pages
   by different threads overlap; a second thread asking for a page that is
   being read waits for that read instead of issuing another.
-- **Modeled read latency:** `DiskManager(read_latency=seconds)` makes every
+- Modeled read latency: `DiskManager(read_latency=seconds)` makes every
   physical page read wait that long, outside every lock, to model a storage
   device for the concurrency experiments. It is 0 by default and does not
   change any I/O count. The benchmarks set it from the measured random read
   time (see [Measured I/O cost](#measured-io-cost-calibration)).
-- **Slotted pages:** variable-length records inside a page, with
+- Slotted pages: variable-length records inside a page, with
   automatic compaction and record ids that stay valid after deletes.
-- **Record ids (RIDs):** records are addressed by `(page_id, slot_id)`
+- Record ids (RIDs): records are addressed by `(page_id, slot_id)`
   instead of memory pointers.
-- **Heap file:** table storage as a chain of pages, with insert, get, update
+- Heap file: table storage as a chain of pages, with insert, get, update
   and delete by RID and full sequential scans.
-- **I/O accounting:** shared counters for page reads and writes (sequential
+- I/O accounting: shared counters for page reads and writes (sequential
   and random), buffer hits, misses and evictions, per-query measurement, and
   the `sequential + k × random` I/O cost model.
 
@@ -133,34 +138,32 @@ print(m.delta.page_reads, m.delta.io_cost(k=4))
 - One index node = one page; store `RID`s, not Python references.
 
 ## B+ Tree index (`dbmsi.btree`)
-A disk-resident B+ tree that maps file metadata keys (size, timestamps,
+This is a disk-resident B+ tree. It maps file metadata keys (size, timestamps,
 names, extensions) to the RIDs of their records. Every node is one 4 KB page
 read and written through the buffer pool, so lookups, scans and updates are
 charged real page I/O.
-
-**Features**
-- **Keys:** `IntKey()` for signed 64-bit integers (sizes, inode numbers),
+- Keys: `IntKey()` for signed 64-bit integers (sizes, inode numbers),
   `FloatKey()` for continuous numeric values, `TimestampKey()` for
   `datetime` values at microsecond precision (mtime, ctime, atime; naive
   datetimes are treated as UTC), and `StringKey(max_len)` for UTF-8 strings.
   Keys are encoded so that byte order matches key order.
-- **Duplicate keys:** entries are `(key, RID)` pairs, so many files can share
+- Duplicate keys: entries are `(key, RID)` pairs, so many files can share
   a key. Inserting the same exact pair twice raises `DuplicateEntryError`.
-- **Point and range queries:** `search(key)` returns every matching RID.
+- Point and range queries: `search(key)` returns every matching RID.
   `range_scan(low, high, include_low, include_high)` walks the leaf chain in
   key order, and either bound can be left open. A point lookup reads one page
   per level.
-- **Insert and delete:** full nodes split, and the splits can grow a new root.
+- Insert and delete: full nodes split, and the splits can grow a new root.
   Underfull nodes borrow from a sibling or merge with it, the root shrinks
   when it is left with one child, and freed pages go back to the disk manager.
-- **Bulk loading:** `bulk_load(pairs, fill_factor)` builds the tree from the
+- Bulk loading: `bulk_load(pairs, fill_factor)` builds the tree from the
   bottom up. Leaves are written in order on new pages, so a full scan reads
   them mostly sequentially.
-- **Persistence:** a meta page stores the root, height, key type and node
+- Persistence: a meta page stores the root, height, key type and node
   capacities. To reopen a tree, pass its `meta_page_id`.
-- **Introspection:** `stats()` reports the height and the number of leaf and
+- Introspection: `stats()` reports the height and the number of leaf and
   internal pages, and `validate()` checks every tree invariant (for tests).
-- **Concurrency:** `BPlusTree` has one tree-wide latch, so it can be shared
+- Concurrency: `BPlusTree` has one tree-wide latch, so it can be shared
   between threads, but operations on the same tree run one at a time.
   `CrabbingBPlusTree` (same format and interface) uses latch crabbing so
   searches and inserts run concurrently; see below.
@@ -185,20 +188,20 @@ reopened = BPlusTree(bpm, meta_page_id=by_size.meta_page_id)
 ### Latch crabbing (`CrabbingBPlusTree`)
 Every node page has a reader-writer latch (`dbmsi/btree/latch.py`); waiting
 writers block new readers, so inserts are not starved.
-- **Search:** latch the root shared, then latch the child and release the
+- Search: latch the root shared, then latch the child and release the
   parent at each level, so a search holds at most two latches. Range scans
   copy one leaf at a time and move right along the leaf chain.
-- **Insert, optimistic first:** shared latches down to the leaf and an
+- Insert, optimistic first: shared latches down to the leaf and an
   exclusive latch on the leaf only. If the leaf has room, the entry goes in
   and no other operation was blocked.
-- **Insert, pessimistic fallback:** if the leaf is full, the insert restarts
+- Insert, pessimistic fallback: if the leaf is full, the insert restarts
   with exclusive latches from the root down, releasing all ancestors as soon
   as a node is *safe* (it has room for one more key, so a split below it
   stops there). Only the part of the path the split can reach stays latched.
-- **Root:** a separate latch protects the root pointer and height. A
+- Root: a separate latch protects the root pointer and height. A
   pessimistic insert keeps it until the root is known to be safe, so a root
   split is never seen half done.
-- **No deadlocks:** latches are taken top-down and, along the leaf chain,
+- No deadlocks: latches are taken top-down and, along the leaf chain,
   left to right, and never re-entered. Deletes can merge a node into its
   *left* sibling, which breaks that order, so deletes, bulk loads and
   `stats`/`validate`/`flush` take a tree-wide latch exclusively; searches
@@ -220,14 +223,12 @@ For tests, pass `leaf_capacity` and `internal_capacity` to build deep trees
 from small data sets.
 
 ## Bitmap index (`dbmsi.bitmap`)
-A disk-resident bitmap index for categorical attributes (extension, category,
-owner, ...). For each distinct value it keeps one bitmap with a bit per row,
+This is a disk-resident bitmap index for categorical attributes (extension,
+category, owner, ...). For each distinct value it keeps one bitmap with a bit per row,
 and queries combine bitmaps with AND, OR and NOT before any RID is looked up.
 Bitmaps live in 4 KB pages behind the buffer pool, so queries are charged
 real page I/O.
-
-**Features**
-- **Three encodings** that give identical results:
+- Three encodings that give identical results:
   - `encoding="plain"` stores one bit per row (the uncompressed baseline).
   - `encoding="wah"` uses Word-Aligned Hybrid compression: 31-bit groups in
     32-bit words, where a run of all-zero or all-one groups becomes a single
@@ -235,25 +236,25 @@ real page I/O.
   - `encoding="roaring"` uses Roaring bitmaps: rows are split into chunks of
     65,536, and each chunk is stored as a sorted array, a bitset, or a list
     of runs, whichever is smallest. Empty chunks take no space.
-- **Operations on compressed data:** `&`, `|`, `^` and `~` work on the
+- Operations on compressed data: `&`, `|`, `^` and `~` work on the
   compressed form. WAH handles a fill in one step, so an AND with a sparse
   bitmap skips the other operand instead of walking it. Roaring only looks
   at the chunks both operands have.
-- **Several attributes in one index:** attributes share one row numbering, so
+- Several attributes in one index: attributes share one row numbering, so
   `extension = 'pdf' AND category = 'document'` is a single bitmap AND.
-- **Queries:** `search(attr, value)`, `search_and(...)` and `search_or(...)`
+- Queries: `search(attr, value)`, `search_and(...)` and `search_or(...)`
   return RIDs in row order. `bitmap(attr, value)` and `any_of(attr, values)`
   return bitmaps to combine freely; `rids(bitmap)` turns the result into
   RIDs and `bitmap.count()` counts matches without reading any RID.
-- **Building:** `bulk_load(rows)` writes every bitmap on consecutive pages, so
+- Building: `bulk_load(rows)` writes every bitmap on consecutive pages, so
   reading one is sequential I/O. `insert(rid, values)` appends a row. Rows
   can be dicts, tuples, or records such as `FileMetadata`. Values are `str`
   or `int`. Deletes are not supported.
-- **Persistence:** call `flush()`, then reopen with the index's
+- Persistence: call `flush()`, then reopen with the index's
   `meta_page_id`.
-- **Introspection:** `stats()` reports cardinality, bitmap bytes and pages
+- Introspection: `stats()` reports cardinality, bitmap bytes and pages
   per attribute, and RID directory and catalog pages.
-- **Concurrency:** each index has one latch, like the B+ tree.
+- Concurrency: each index has one latch, like the B+ tree.
 
 ### Example
 ```python
@@ -276,18 +277,18 @@ reopened = BitmapIndex(bpm, meta_page_id=index.meta_page_id)
 ```
 
 ### Storage layout and I/O cost
-- **Bitmaps:** each one is a chain of pages holding 4,090 bytes each. An
+- Bitmaps: each one is a chain of pages holding 4,090 bytes each. An
   uncompressed bitmap over 1M rows is 31 pages; a compressed bitmap is as
   small as one page. Every bitmap takes at least one page, so with thousands
   of distinct values the page count is set by the number of values rather
   than by the compressed size. `stats()` reports both bytes and pages.
-- **RID directory:** row numbers map to RIDs through pages of 682 RIDs. A
+- RID directory: row numbers map to RIDs through pages of 682 RIDs. A
   query reads only the directory pages that contain a matching row, so an
   equality lookup costs *bitmap pages + matching directory pages*.
-- **Catalog:** the list of values and where each bitmap starts is read once
+- Catalog: the list of values and where each bitmap starts is read once
   when the index is opened and kept in memory, so it is not charged to
   queries. A value that does not occur costs no I/O.
-- **Inserts:** each insert reads and rewrites the bitmaps of the row's own
+- Inserts: each insert reads and rewrites the bitmaps of the row's own
   values, so its cost grows with the size of those bitmaps. Use `bulk_load`
   for the initial build.
 
@@ -322,35 +323,33 @@ C, whereas WAH and Roaring decode their words and containers in Python, so
 compare encodings on page reads and size rather than on wall-clock time.
 
 ## Metadata extraction and workload generation (`dbmsi.workload`)
-Tools for producing the datasets and queries used in the benchmarks. You can
+This package produces the datasets and queries for the benchmarks. You can
 scan a real directory tree, measure its distributions, generate synthetic
 datasets of any size that imitate them (or follow your own parameters), and
 build query workloads with a chosen selectivity.
-
-**Features**
-- **Metadata records:** `FileMetadata` holds a file's path, size, mtime,
+- Metadata records: `FileMetadata` holds a file's path, size, mtime,
   ctime, atime, owner uid and permission bits. The name, extension, category
   (image, code, document, ...), directory depth and name terms are derived
   from these fields. Records pack into bytes for a `HeapFile` and convert to
   dicts for JSON Lines files.
-- **Scanner:** `MetadataScanner` walks a tree in sorted order, so the same
+- Scanner: `MetadataScanner` walks a tree in sorted order, so the same
   tree always gives the same records and file ids. It does not follow
   symlinks unless asked, never visits a directory twice, and counts
   unreadable entries instead of failing.
-- **Profiles:** `MetadataProfile` records the frequencies of extensions,
+- Profiles: `MetadataProfile` records the frequencies of extensions,
   owners, modes, depths and terms per name; quantiles of size, mtime, and
   ctime/atime offsets from mtime; name-term document frequencies; and fitted
   Zipf exponents for term and extension skew. Profiles are saved as JSON.
-- **Synthetic generator:** `SyntheticGenerator` controls skew with Zipf
+- Synthetic generator: `SyntheticGenerator` controls skew with Zipf
   exponents: `term_skew` for name terms (posting-list lengths),
   `extension_skew` for extensions (bitmap cardinalities), `dir_skew` for
   files per directory, and `user_skew` for owners. Sizes, times and depths
   are configurable too. `GeneratorConfig.from_profile(...)` copies a measured
   profile, and any field can be overridden, for example to change only the
   term skew while keeping everything else realistic.
-- **Reproducible scaling:** the same seed always gives the same data, and a
+- Reproducible scaling: the same seed always gives the same data, and a
   smaller dataset is an exact prefix of a larger one with the same seed.
-- **Query workloads:** `QueryGenerator` builds point queries (`extension`,
+- Query workloads: `QueryGenerator` builds point queries (`extension`,
   `uid`, ...), inclusive range queries (`size`, `mtime`, ...) and AND/OR
   term queries close to a target selectivity. Every query stores its exact
   `expected_count` and a `matches(record)` predicate, which serve as the
@@ -384,14 +383,14 @@ Query specs are `point:<attr>`, `range:<attr>`, `term`, `and[:k]` and
 `real.jsonl` and `profile.json` out of the repository.
 
 ## Benchmark harness (`dbmsi.bench`)
-**Results and findings for all four research questions are in
-[`results/README.md`](results/README.md).**
+Results and findings for all four research questions are in
+[`results/README.md`](results/README.md).
 
-Runs one query workload against every access method over the same heap file
+The harness runs one query workload against every access method over the same heap file
 and buffer pool, checks every answer against the sequential scan, and writes
 the measurements as CSV, JSON, a Markdown report and figures.
 
-**Access methods**
+### Access methods
 - `seqscan`: reads every heap page and tests each record. It is the
   correctness baseline and always runs first.
 - `btree`: one B+ tree per queried attribute, bulk loaded. Answers point and
@@ -409,13 +408,18 @@ the measurements as CSV, JSON, a Markdown report and figures.
 - `inverted-raw`: the same, with uncompressed postings (sorted 8-byte RIDs),
   the baseline for the compression trade-off. Delta + Gamma is not
   implemented in `dbmsi.inverted_index`, so it is not compared.
+- BM25 ranking (W6): both inverted methods rank every query's matches with
+  BM25 (`dbmsi.inverted_index.bm25.BM25Index`, k1 = 1.5, b = 0.75) and keep
+  the top 10; the query still returns the full match set, so correctness is
+  checked as before. Term and document frequencies are kept in memory, so
+  ranking adds CPU time but no page I/O.
 
 Each method implements `AccessMethod` (`supports`, `build`, `query`,
 `insert`, `size_pages`, `estimate_reads`), so adding a structure means adding
 one class.
 
-**What is measured**
-- **Queries:** each query runs once from a cold cache for its page I/O:
+### What is measured
+- Queries: each query runs once from a cold cache for its page I/O:
   physical page reads (sequential and random, split into index reads and
   heap fetch reads), buffer requests and hits, and the
   `sequential + k × random` I/O cost for every `k` in `random_io_weights`
@@ -426,7 +430,7 @@ one class.
   `fetch_records` each index also reads its matching records from the heap,
   in RID order, as a bitmap heap scan does. All I/O numbers are `IOStats`
   deltas from the storage layer.
-- **Analytical estimates:** every method predicts its cold-cache page reads
+- Analytical estimates: every method predicts its cold-cache page reads
   from its structure and the match count (`estimate_reads`): the scan reads
   every heap page; the B+ tree reads `height + (k - 1) / entries per leaf`
   pages; the bitmap reads each value's bitmap pages plus the RID directory
@@ -434,9 +438,12 @@ one class.
   its posting lists overlap. With `fetch_records`, Yao's formula over the
   heap is added. `estimates.csv` and the report compare the totals per
   method and spec against the 5% target, and `estimates.png` plots them.
-- **Decoding:** the inverted index times its posting-list decoding
+- Decoding: the inverted index times its posting-list decoding
   (`decode_ms`), to set CPU cost against the bytes compression saves.
-- **Concurrency (W7):** with `throughput_threads`, a fresh B+ tree is bulk
+- Ranking: the inverted methods also time their BM25 ranking
+  (`ranking_ms`), which is part of the query latency; the report shows it as
+  a share of the query.
+- Concurrency (W7): with `throughput_threads`, a fresh B+ tree is bulk
   loaded into its own cold buffer pool for every latching scheme, read
   latency and thread count, and a fixed mix of point searches and inserts
   is split across that many threads (`throughput.csv`, `throughput.png`).
@@ -447,12 +454,12 @@ one class.
   releases the GIL, as a disk read would, and shows whether the latching
   lets threads overlap their page reads. Every insert is checked afterwards
   (`lost_inserts` must be 0).
-- **Correctness:** every result must equal the scan's RID set, and the scan
+- Correctness: every result must equal the scan's RID set, and the scan
   must match the workload's `expected_count`. After the inserts, every query
   is checked again.
-- **Build and storage:** build time, pages written, and size in pages and
+- Build and storage: build time, pages written, and size in pages and
   payload bytes.
-- **Updates:** time and page reads and writes per insert of `num_updates`
+- Updates: time and page reads and writes per insert of `num_updates`
   extra rows. The heap insert is reported as the `seqscan` row.
 
 ### Measured I/O cost (calibration)
@@ -460,7 +467,7 @@ one class.
 The I/O cost of a query is `sequential reads + k × random reads`, where `k`
 says how much slower a random page read is than a sequential one.
 
-**Old approach (assumed).** The first benchmark runs did not measure `k`.
+Old approach (assumed): the first benchmark runs did not measure `k`.
 They assumed `k` = 1, 4 and 10 and reported the cost for each, and the
 concurrency benchmark assumed a read latency of 0.1 to 2 ms per page read
 (`throughput_read_latency_ms`). These numbers were guesses: 4 and 10 are
@@ -470,14 +477,14 @@ the machine the benchmark ran on. They are still available:
 over the calibration) and `--set 'throughput_read_latency_ms=[0,0.5,1,2]'`.
 `benchmarks/scale.json` and `smoke.json` still use them.
 
-**Current approach (measured).** `python3 -m dbmsi.bench calibrate` times
+Current approach (measured): `python3 -m dbmsi.bench calibrate` times
 real 4 KB page reads (`dbmsi/bench/calibrate.py`):
 - it writes a 512 MB file of random bytes, and reads it with the operating
   system's page cache switched off (`F_NOCACHE` on macOS; on Linux
   `posix_fadvise(DONTNEED)`), so reads hit the device and not memory;
-- **sequential:** 20,000 reads of consecutive pages, which is what
+- sequential: 20,000 reads of consecutive pages, which is what
   `DiskManager` counts as a sequential read;
-- **random:** 20,000 reads of uniformly random pages;
+- random: 20,000 reads of uniformly random pages;
 - `k` = mean random read time ÷ mean sequential read time (floored at 1,
   since a random read cannot really be cheaper), and the mean random read
   time is used as the modeled read latency.
@@ -490,9 +497,9 @@ date), and `default.json`, `concurrency.json` and `cardinality.json` point to it
 |---|---|---|
 | sequential read | 29 µs | 24 µs |
 | random read | 90 µs | 84 µs |
-| **k** | **3.08** | |
+| k | 3.08 | |
 
-Two runs gave k = 3.08 and 3.16. Some things to keep in mind:
+Two runs gave k = 3.08 and 3.16. Caveats:
 - `k` and the latency belong to one machine and one disk. Run `calibrate` on
   the machine used for the benchmark, and commit the file with the results.
   An SSD gives a small `k`; a spinning disk would give a much larger one.
@@ -561,3 +568,21 @@ A config is a JSON object; any field can also be set with `--set key=value`
 The same config always produces the same dataset, workload and I/O counts;
 only latencies vary between runs. Latency measures this Python
 implementation on in-memory pages, so compare methods on page reads first.
+
+## Final report work: inverted index
+
+Owner: Yanqing (Winner) Lu
+
+### Completed
+- [x] Filename tokenization and term lookup
+- [x] Boolean AND / OR retrieval
+- [x] Delta + variable-byte posting compression
+- [x] Raw vs. compressed posting benchmark (RQ3)
+- [x] BM25 ranked retrieval (W6, `dbmsi/inverted_index/bm25.py`)
+- [x] BM25 integrated with the shared benchmark; targeted 1M run of
+  `term`/`and`/`or` queries verified against the scan (`results/bm25-1m/`)
+
+### Remaining before final report
+- [ ] Rerun and verify final RQ3 results
+- [ ] Update final RQ3 graphs/results for the report
+- [ ] Document final implementation and tradeoffs

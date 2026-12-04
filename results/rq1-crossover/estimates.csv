@@ -1,0 +1,5 @@
+method,spec,queries,measured,estimated,error,within_tolerance
+seqscan,range:mtime,55,1380995,1380995.0,0.0,1.0
+seqscan,range:size,55,1380995,1380995.0,0.0,1.0
+btree,range:mtime,55,915199,915040.6448354035,0.00017305806631684462,1.0
+btree,range:size,55,915114,915542.3706213547,-0.0004678872710871529,1.0
