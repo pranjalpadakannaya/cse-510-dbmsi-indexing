@@ -73,6 +73,10 @@ Owner: Xinyan Li (RQ2 rerun and verification: Matthew Jurenka)
 Python 3.10+. The storage layer uses only the standard library; matplotlib
 is optional and only draws the benchmark figures.
 
+Commands below use `python3`, as on the canonical macOS/Nix environment.
+On Windows installations where Python is exposed as `python` instead, replace
+`python3` with `python`.
+
 For a reproducible environment, use Nix. `flake.lock` pins nixpkgs, so
 everyone gets the same Python 3.12 and matplotlib:
 ```sh
@@ -87,6 +91,25 @@ nix build                   # the dbmsi package
 ```sh
 python3 -m unittest discover -s tests -t .
 ```
+The canonical test and benchmark environment is macOS/Nix. Some
+platform-specific tests require Unix/macOS functionality: physical-I/O
+calibration uses `fcntl`/cache-bypass APIs, the filesystem scanner checks Unix
+UIDs, and symlink tests require symlink support/permissions. On Windows these
+tests may fail for platform reasons even when the index and benchmark tests
+pass. Use the Nix/macOS environment for canonical reproduction.
+
+### Quick integrated verification
+
+For a small end-to-end check of all access methods before running the
+full-scale experiments:
+
+```sh
+python3 -m dbmsi.bench run benchmarks/smoke.json -o results/artifact-smoke
+```
+
+The smoke configuration exercises sequential scan, B+ tree, Plain/WAH/Roaring
+bitmaps, compressed/raw inverted indexes, updates, correctness checks, and
+concurrency on 3,000 synthetic records.
 
 ## Storage layer and LRU buffer pool (`dbmsi.storage`)
 Every table and index is built on this storage kernel. All data lives in
@@ -114,7 +137,7 @@ page I/O is counted the same way for every index structure.
   and delete by RID and full sequential scans.
 - I/O accounting: shared counters for page reads and writes (sequential
   and random), buffer hits, misses and evictions, per-query measurement, and
-  the `sequential + k × random` I/O cost model.
+  the `sequential + k Ãƒâ€” random` I/O cost model.
 
 ### Example
 ```python
@@ -422,7 +445,7 @@ one class.
 - Queries: each query runs once from a cold cache for its page I/O:
   physical page reads (sequential and random, split into index reads and
   heap fetch reads), buffer requests and hits, and the
-  `sequential + k × random` I/O cost for every `k` in `random_io_weights`
+  `sequential + k Ãƒâ€” random` I/O cost for every `k` in `random_io_weights`
   (by default the `k` measured on this machine, see
   [Measured I/O cost](#measured-io-cost-calibration)).
   Then, with the pool kept warm, `warmup` untimed runs and up to `repeat`
@@ -464,7 +487,7 @@ one class.
 
 ### Measured I/O cost (calibration)
 
-The I/O cost of a query is `sequential reads + k × random reads`, where `k`
+The I/O cost of a query is `sequential reads + k Ãƒâ€” random reads`, where `k`
 says how much slower a random page read is than a sequential one.
 
 Old approach (assumed): the first benchmark runs did not measure `k`.
@@ -484,8 +507,8 @@ real 4 KB page reads (`dbmsi/bench/calibrate.py`):
   `posix_fadvise(DONTNEED)`), so reads hit the device and not memory;
 - sequential: 20,000 reads of consecutive pages, which is what
   `DiskManager` counts as a sequential read;
-- random: 20,000 reads of uniformly random pages;
-- `k` = mean random read time ÷ mean sequential read time (floored at 1,
+- **random:** 20,000 reads of uniformly random pages;
+- `k` = mean random read time Ã· mean sequential read time (floored at 1,
   since a random read cannot really be cheaper), and the mean random read
   time is used as the modeled read latency.
 
@@ -495,26 +518,33 @@ date), and `default.json`, `concurrency.json` and `cardinality.json` point to it
 
 | | mean | median |
 |---|---|---|
-| sequential read | 29 µs | 24 µs |
-| random read | 90 µs | 84 µs |
-| k | 3.08 | |
+| sequential read | 29 Âµs | 24 Âµs |
+| random read | 90 Âµs | 84 Âµs |
+| **k** | **3.08** | |
 
 Two runs gave k = 3.08 and 3.16. Caveats:
 - `k` and the latency belong to one machine and one disk. Run `calibrate` on
   the machine used for the benchmark, and commit the file with the results.
   An SSD gives a small `k`; a spinning disk would give a much larger one.
 - The page cache must be bypassed. In an early version of the script the
-  freshly written file was still cached, sequential reads came back at 0.6 µs
+  freshly written file was still cached, sequential reads came back at 0.6 Ã‚Âµs
   and `k` was 78, which was a measurement error.
 - Only page reads are measured. The benchmark still counts reads of the
   in-memory page store, so latency columns are Python time, not disk time;
   the measured numbers feed the cost model and the modeled read latency.
+
+### Quick integrated verification
+
+For a small end-to-end check of all access methods before running the
+full-scale experiments:
 
 ### Running
 ```sh
 python3 -m dbmsi.bench run benchmarks/smoke.json        # ~10 s, every method
 python3 -m dbmsi.bench run benchmarks/default.json      # 100k files, the report numbers
 python3 -m dbmsi.bench run benchmarks/default.json --set num_files=1000000 --set name=1m
+python3 -m dbmsi.bench run benchmarks/concurrency.json   # RQ4: 1M B+ tree concurrency
+python3 -m dbmsi.bench run benchmarks/bm25-1m.json      # RQ3/W6: 1M inverted + BM25
 python3 -m dbmsi.bench report results/default           # redraw tables and figures
 python3 -m dbmsi.bench calibrate                        # re-measure k, writes benchmarks/calibration.json
 
@@ -576,13 +606,24 @@ Owner: Yanqing (Winner) Lu
 ### Completed
 - [x] Filename tokenization and term lookup
 - [x] Boolean AND / OR retrieval
-- [x] Delta + variable-byte posting compression
+- [x] Delta + Variable-Byte posting compression
 - [x] Raw vs. compressed posting benchmark (RQ3)
-- [x] BM25 ranked retrieval (W6, `dbmsi/inverted_index/bm25.py`)
-- [x] BM25 integrated with the shared benchmark; targeted 1M run of
-  `term`/`and`/`or` queries verified against the scan (`results/bm25-1m/`)
+- [x] BM25 ranked retrieval (W6)
+- [x] BM25 integration with the shared benchmark
+- [x] Final RQ3 run and verification on 1M synthetic records
+- [x] Targeted 1M BM25 benchmark for term, AND, and OR queries
+- [x] Post-update correctness verification
 
-### Remaining before final report
-- [ ] Rerun and verify final RQ3 results
-- [ ] Update final RQ3 graphs/results for the report
-- [ ] Document final implementation and tradeoffs
+### Final RQ3 / BM25 results
+
+The canonical 1M inverted-index run uses seed 0 and compares the sequential
+scan, Delta + Variable-Byte compressed postings (`inverted`), and raw
+8-byte RID postings (`inverted-raw`). The compressed index occupies
+7.90 MB versus 24.31 MB for raw postings.
+
+The targeted BM25 run is stored in `results/bm25-1m/`. All 225 query-method
+results matched the sequential-scan correctness baseline. After 200 inserts,
+another 150 results were checked with zero mismatches.
+
+The exact configuration for reproducing this run is
+`benchmarks/bm25-1m.json`.
