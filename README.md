@@ -19,19 +19,24 @@ A page-aware storage kernel and indexing benchmark framework built to evaluate p
 - [x] RQ1 rerun with the measured I/O cost (`results/default/`, `results/1m/`)
 - [x] Assumed 1x/4x/10x RQ1 comparison replaced with measured results
 - [x] B+ tree/RQ4 results verified and tradeoffs documented
-
-### Remaining before final report
-- [ ] Final RQ1 graph for the report: the tables are updated, but there is no
-      figure of modeled I/O cost against selectivity yet (`page_reads.png`
-      shows raw page reads, which do not depend on `k`)
+- [x] RQ1 crossover measured at 1M files with 14 selectivities from 0.01% to
+      50% (`results/rq1-crossover/`, `results/rq1-crossover-fine/`); the
+      RQ1 figure (modeled I/O cost against selectivity) is drawn in the
+      report from these runs
 
 ### What changed with the measured I/O cost
 | | before (assumed) | now (measured on an Apple silicon Mac, SSD) |
 |---|---|---|
 | random / sequential read cost `k` | 1, 4, 10 | 3.08 |
 | modeled read latency (concurrency) | 0.1 to 2 ms | 0.09 ms |
-| RQ1: index stops beating the scan (1M files) | about 1% (k = 4), 0.4% (k = 10) | just under 10% |
+| RQ1: index stops beating the scan (1M files) | about 1% (k = 4), 0.4% (k = 10) | about 1.6% |
 | RQ4: latch crabbing over global latch | up to 12x (2 ms) | up to 1.5x (1M files) |
+
+An earlier version of this table gave the measured RQ1 crossover as "just
+under 10%". That was interpolated between the 1% and 10% points of `1m/`;
+the crossover runs measured it directly at about 1.6%. About 10% is where
+the index's raw page reads pass the scan's, before random reads are
+weighted by `k`.
 
 How `k` is measured: [Measured I/O cost](#measured-io-cost-calibration).
 All findings: [`results/README.md`](results/README.md). `results/scale/`
@@ -409,6 +414,11 @@ the measurements as CSV, JSON, a Markdown report and figures.
 - `inverted-raw`: the same, with uncompressed postings (sorted 8-byte RIDs),
   the baseline for the compression trade-off. Delta + Gamma is not
   implemented in `dbmsi.inverted_index`, so it is not compared.
+- BM25 ranking (W6): both inverted methods rank every query's matches with
+  BM25 (`dbmsi.inverted_index.bm25.BM25Index`, k1 = 1.5, b = 0.75) and keep
+  the top 10; the query still returns the full match set, so correctness is
+  checked as before. Term and document frequencies are kept in memory, so
+  ranking adds CPU time but no page I/O.
 
 Each method implements `AccessMethod` (`supports`, `build`, `query`,
 `insert`, `size_pages`, `estimate_reads`), so adding a structure means adding
@@ -436,6 +446,9 @@ one class.
   method and spec against the 5% target, and `estimates.png` plots them.
 - **Decoding:** the inverted index times its posting-list decoding
   (`decode_ms`), to set CPU cost against the bytes compression saves.
+- **Ranking:** the inverted methods also time their BM25 ranking
+  (`ranking_ms`), which is part of the query latency; the report shows it as
+  a share of the query.
 - **Concurrency (W7):** with `throughput_threads`, a fresh B+ tree is bulk
   loaded into its own cold buffer pool for every latching scheme, read
   latency and thread count, and a fixed mix of point searches and inserts
@@ -571,10 +584,11 @@ Completed:
 - Boolean AND / OR retrieval
 - Delta + Variable-Byte posting compression
 - Raw vs. compressed posting benchmark (RQ3)
+- BM25 ranked retrieval (W6, `dbmsi/inverted_index/bm25.py`)
+- BM25 integrated with the shared benchmark; targeted 1M run of
+  `term`/`and`/`or` queries verified against the scan (`results/bm25-1m/`)
 
 Remaining before final report:
-- [ ] Implement BM25 ranked retrieval (W6)
-- [ ] Integrate with the finalized shared benchmark
 - [ ] Rerun and verify final RQ3 results
 - [ ] Update final RQ3 graphs/results for the report
 - [ ] Document final implementation and tradeoffs

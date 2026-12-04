@@ -6,8 +6,9 @@ in every run, before and after inserts.** Page I/O is counted by the storage
 layer on a cold 256-page (1 MB) buffer pool; I/O cost is
 `sequential reads + k × random reads`.
 
-**`k` is measured, not assumed.** `default/`, `1m/`, `concurrency/` and
-`cardinality/` use the `k` measured on the test machine by
+**`k` is measured, not assumed.** `default/`, `1m/`, `concurrency/`,
+`cardinality/`, `bm25-1m/` and the two `rq1-crossover` runs use the `k`
+measured on the test machine by
 `python3 -m dbmsi.bench calibrate`
 (`benchmarks/calibration.json`): a random 4 KB read takes 90 µs and a
 sequential one 29 µs, so **k = 3.08**. The concurrency runs use the measured
@@ -20,17 +21,27 @@ k = 1, 4, 10 (their page read counts do not depend on `k`).
 |---|---|---|
 | `1m/` | every method and query type, 1,000,000 files | `benchmarks/default.json --set num_files=1000000 --set name=1m` |
 | `default/` | the same at 100,000 files | `benchmarks/default.json` |
+| `rq1-crossover/` | RQ1: scan vs. B+ tree on `range:mtime` and `range:size`, 1M files, 11 selectivities from 0.01% to 50% | see [RQ1](#rq1-when-does-an-index-beat-the-scan-rq1-crossover-1m-scale) |
+| `rq1-crossover-fine/` | the same at 1.25%, 1.5% and 1.75%, around the crossover | see [RQ1](#rq1-when-does-an-index-beat-the-scan-rq1-crossover-1m-scale) |
+| `bm25-1m/` | W6: inverted indexes with BM25 ranking, `term`/`and`/`or`, 1M files | `benchmarks/default.json --set num_files=1000000 --set name=bm25-1m --set 'specs=["term","and","or"]' --set 'methods=["seqscan","inverted","inverted-raw"]'` |
 | `scale/` | 10K → 100K → 1M files (`sweep.md`) | `sweep benchmarks/scale.json --param num_files` |
 | `cardinality/` | bitmap encodings vs. number of distinct uids (`sweep.md`) | `sweep benchmarks/cardinality.json --param generator.num_users` |
 | `concurrency/` | B+ tree latching, 1M files, 0 and 0.09 ms (measured) read latency, 1–32 threads | `benchmarks/concurrency.json` |
 | `smoke/` | 3,000-file sanity run | `benchmarks/smoke.json` |
 
 Each run folder has `report.md` (all tables), CSVs, `results.json` (config,
-environment, git commit) and figures. Runs used Python 3.15.2 on an Apple
-silicon Mac (`scale/` and `smoke/`: Python 3.13.9, commit `e08b05d`).
-`cardinality/` was re-run on Windows 11 with Python 3.12.10, using the k
-measured on the Mac. Page I/O is deterministic for a given config; latencies
-vary between machines and runs.
+environment, git commit) and figures (the `rq1-crossover` and `bm25-1m`
+runs have no figures). Runs used Python 3.15.2 on an Apple silicon Mac
+(MacBook Air M4, 16 GB, macOS 26.6.2), the machine `k` was measured on,
+except: `scale/` (Python 3.13.9 on the same Mac, commit `e08b05d`),
+`cardinality/` (re-run on Windows 11 with Python 3.12.10, using the k
+measured on the Mac) and `smoke/` (re-run on Windows 11 with Python 3.14.2,
+commit `a2ca9b5`, assumed k = 1, 4, 10 and 0/0.2 ms read latency). Page I/O
+is deterministic for a given config; latencies vary between machines and
+runs.
+
+`1m/` and `default/` were run before BM25 ranking was added, so their
+inverted-index latencies do not include ranking; `bm25-1m/` does.
 
 ## Correctness and the cost model (success criteria)
 
@@ -43,32 +54,54 @@ vary between machines and runs.
   the scale sweep every method is within 1.1% at every size
   (`scale/sweep.md`, `1m/estimates.png`).
 
-## RQ1: when does an index beat the scan? (`1m/`, `scale/`)
+## RQ1: when does an index beat the scan? (`rq1-crossover*/`, `1m/`, `scale/`)
 
-At 1M rows the scan always reads 25,109 heap pages. A B+ tree range query on
-`mtime` (matches scattered across the heap, so each fetch is a random read):
+At 1M rows the scan always reads 25,109 heap pages (cost 25,111). B+ tree
+range queries on `mtime`, fetching the matching records (means of 5
+queries per selectivity; `range:size` crosses over in the same interval):
 
-| selectivity | B+ tree page reads | B+ tree cost (k = 3.08) | scan cost |
-|---|---|---|---|
-| 0.01% | 103 | 314 | 25,111 |
-| 0.1% | 989 | 2,964 | 25,111 |
-| 1% | 8,326 | 19,869 | 25,111 |
-| 10% | 25,065 | 25,869 | 25,111 |
+| selectivity | B+ tree page reads | of which random | B+ tree cost (k = 3.08) | cost / scan cost |
+|---|---|---|---|---|
+| 0.01% | 104 | 103 | 317 | 0.01 |
+| 0.1% | 987 | 947 | 2,956 | 0.12 |
+| 1% | 8,319 | 5,550 | 19,863 | 0.79 |
+| 1.5% | 11,452 | 6,203 | 24,355 | 0.97 |
+| 1.75% | 12,746 | 6,304 | 25,857 | 1.03 |
+| 3% | 17,746 | 5,271 | 28,711 | 1.14 |
+| 10% | 25,078 | 376 | 25,860 | 1.03 |
+| 50% | 26,824 | 4 | 26,833 | 1.07 |
 
-- **Crossover:** by raw page reads the index stops winning at about **10%**
-  selectivity. With the measured k = 3.08 the index is still 21% cheaper
-  than the scan at 1% and 3% more expensive at 10%, so the crossover is
-  just under **10%**. With the earlier assumed weights it was at about 1%
-  (k = 4) and 0.4% (k = 10). A random read on this SSD costs about 3× a
-  sequential one, much less than the assumed 4–10×, so the index pays off
-  up to a higher selectivity here; on a spinning disk (larger k) the
-  crossover would be lower.
+- **Crossover:** with the measured k = 3.08 the index stops beating the
+  scan at about **1.6%** selectivity (between 1.5% and 1.75%; the second
+  calibration, k = 3.16, puts it in the same interval). By raw page reads,
+  ignoring `k`, the index reads fewer pages up to about 10%.
+- An earlier version of this file said "just under 10%", interpolated
+  between the 1% and 10% points of `1m/`. The cost does not grow linearly:
+  random reads peak around 1.75–2%, and beyond that matching records share heap
+  pages, so reads become sequential and the cost falls back towards the
+  scan's. Between 1.75% and 50% the index never wins, peaking at 1.14× the
+  scan's cost at 3%.
+- With the earlier assumed weights the crossover was at about 1% (k = 4)
+  and 0.4% (k = 10). A random read on this SSD costs about 3× a sequential
+  one, less than the assumed 4–10×, so the index pays off up to a somewhat
+  higher selectivity; on a spinning disk (larger k) it would be lower.
+- Reproduce (`rq1-crossover-fine/`: `name` and `selectivities=[0.0125,0.015,0.0175]`):
+  ```sh
+  python3 -m dbmsi.bench run benchmarks/default.json -o results/rq1-crossover \
+      --set num_files=1000000 --set name=rq1-crossover \
+      --set 'specs=["range:mtime","range:size"]' --set 'methods=["seqscan","btree"]' \
+      --set 'selectivities=[0.0001,0.001,0.01,0.02,0.03,0.04,0.05,0.06,0.08,0.1,0.5]' \
+      --set repeat=1 --set warmup=0 --set min_repeat=1 --set num_updates=0 \
+      --set 'throughput_threads=[]'
+  ```
+  All 280 results match the scan. These runs time one warm run per query,
+  so use `1m/` for latencies.
 - Point lookups are cheap: a `size` point query reads about 90 pages at 1M
   rows, vs 12 at 100K and 3 at 10K (`scale/sweep.md`): the cost grows with
   the matches, not the table.
 - Bitmaps on `extension`/`category` read ~15% more pages than the B+ tree at
   1% selectivity (bitmap pages plus the RID directory), and both pass the
-  scan's page count at ~10% selectivity, the same crossover.
+  scan's raw page count at ~10% selectivity.
 - Wall-clock latency is lower for indexes even near the crossover (e.g. 290
   ms vs 1,096 ms at 10%) because the scan decodes and tests every record in
   Python; compare on page I/O first.
@@ -126,6 +159,21 @@ shared by every encoding (`sweep_storage.png`).
   matters most for index-only (count / AND) queries.
 - Delta + Gamma coding is not implemented, so it is not compared.
 
+### W6: BM25 ranking (`bm25-1m/`)
+
+Both inverted methods rank each query's matches with BM25 and keep the top
+10. 225 of 225 results match the scan (150 re-checked after 200 inserts, 0
+mismatches). Ranking reads no pages, so page reads and the compression
+results above are unchanged; it adds CPU time that grows with the number of
+matches, from under 1 ms per query at 0.01% to 0.5–0.8 s at 50% (`term`,
+`or`), about 40–50% of `term` and `or` query time at 10% and above (about
+20% for `and`, whose query time is mostly reading and intersecting postings). Ranking time is the
+same for compressed and uncompressed postings. In this run the first 13
+queries (`term` at 0.01–1%) ran up to 4× slower per match than the rest
+(queries 10 and 14 both have 11,298 matches and took 9.6 vs 2.2 µs per
+match to rank), so treat the `term` latencies at 1% and below as rough;
+from 10% on, ranking costs a steady 2.2–3.3 µs per match.
+
 ## RQ4: B+ tree concurrency, global latch vs. latch crabbing (`concurrency/`)
 
 20,000 operations (20% inserts) on a 1M-entry `size` tree, cold 256-page
@@ -177,8 +225,8 @@ configuration.**
 
 - **W4** (`extension AND semester`): the data has no `semester`/`course`
   fields.
-- **W6** (BM25 ranking, issue #10) and **Delta + Gamma** posting coding: not
-  implemented.
+- **Delta + Gamma** posting coding: not implemented. (W6, BM25 ranking, is
+  now covered; see RQ3.)
 - **10M rows** (issue #11): results stop at 1M. The whole dataset is held in
   Python objects, which would not fit in memory on the 16 GB test machine.
 - Latency numbers measure this Python implementation on in-memory pages;
